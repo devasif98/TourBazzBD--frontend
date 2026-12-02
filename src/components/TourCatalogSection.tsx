@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useLanguage } from "@/components/LanguageProvider";
+import { TourCard } from "@/components/TourCard";
+import { formatBdt, formatDigits } from "@/lib/format";
+import type { Tour, TourCategory } from "@/types/tourbazz";
 import { motion } from "framer-motion";
 import {
   ChevronLeft,
@@ -12,10 +15,7 @@ import {
   Sparkles,
   Wallet,
 } from "lucide-react";
-import { useLanguage } from "@/components/LanguageProvider";
-import { TourCard } from "@/components/TourCard";
-import { formatDigits } from "@/lib/format";
-import type { Tour, TourCategory } from "@/types/tourbazz";
+import { useMemo, useState } from "react";
 
 interface TourCatalogSectionProps {
   tours: Tour[];
@@ -37,7 +37,6 @@ type SortOption =
   | "relax-desc"
   | "seats-desc";
 
-type BudgetFilter = "all" | "under-1500" | "1500-3000" | "above-3000";
 type DivisionFilter =
   | "all"
   | "chattogram"
@@ -199,15 +198,6 @@ function matchesDivision(tour: Tour, division: DivisionFilter): boolean {
   return DIVISION_KEYWORDS[division].some((kw) => hay.includes(kw));
 }
 
-function matchesBudget(tour: Tour, budget: BudgetFilter): boolean {
-  if (budget === "all") return true;
-  if (budget === "under-1500") return tour.priceBdt <= 1500;
-  if (budget === "1500-3000") {
-    return tour.priceBdt > 1500 && tour.priceBdt <= 3000;
-  }
-  return tour.priceBdt > 3000;
-}
-
 export function TourCatalogSection({
   tours,
   activeCategory,
@@ -219,14 +209,40 @@ export function TourCatalogSection({
   enablePagination = false,
   defaultPerPage = 9,
 }: TourCatalogSectionProps) {
+  const budgetBounds = useMemo(() => {
+    const highest = Math.max(7000, ...tours.map((item) => item.priceBdt));
+    return {
+      min: 0,
+      max: Math.ceil(highest / 500) * 500,
+    };
+  }, [tours]);
+
   const [sortBy, setSortBy] = useState<SortOption>("featured");
-  const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>("all");
+  const [minBudgetInput, setMinBudgetInput] = useState<number | null>(null);
+  const [maxBudgetInput, setMaxBudgetInput] = useState<number | null>(null);
   const [divisionFilter, setDivisionFilter] = useState<DivisionFilter>("all");
   const [difficultyFilter, setDifficultyFilter] =
     useState<DifficultyFilter>("all");
   const [onlyAvailableSeats, setOnlyAvailableSeats] = useState(false);
   const [perPage, setPerPage] = useState<9 | 10>(defaultPerPage);
   const [currentPage, setCurrentPage] = useState(1);
+
+  const activeMaxBudget = Math.min(
+    budgetBounds.max,
+    Math.max(budgetBounds.min + 500, maxBudgetInput ?? budgetBounds.max),
+  );
+  const activeMinBudget = Math.max(
+    budgetBounds.min,
+    Math.min(minBudgetInput ?? budgetBounds.min, activeMaxBudget - 500),
+  );
+  const minPercent =
+    ((activeMinBudget - budgetBounds.min) /
+      Math.max(1, budgetBounds.max - budgetBounds.min)) *
+    100;
+  const maxPercent =
+    ((activeMaxBudget - budgetBounds.min) /
+      Math.max(1, budgetBounds.max - budgetBounds.min)) *
+    100;
 
   const { language, t } = useLanguage();
   const isBn = language === "bn";
@@ -254,8 +270,11 @@ export function TourCatalogSection({
         (tour.bn?.subtitle.toLowerCase().includes(q) ?? false) ||
         tour.destination.toLowerCase().includes(q) ||
         tour.subtitle.toLowerCase().includes(q);
-      const matchesB = !enableAdvancedFilters || matchesBudget(tour, budgetFilter);
-      const matchesR = !enableAdvancedFilters || matchesDivision(tour, divisionFilter);
+      const matchesB =
+        !enableAdvancedFilters ||
+        (tour.priceBdt >= activeMinBudget && tour.priceBdt <= activeMaxBudget);
+      const matchesR =
+        !enableAdvancedFilters || matchesDivision(tour, divisionFilter);
       const matchesD =
         !enableAdvancedFilters ||
         difficultyFilter === "all" ||
@@ -303,7 +322,8 @@ export function TourCatalogSection({
     searchQuery,
     sortBy,
     enableAdvancedFilters,
-    budgetFilter,
+    activeMinBudget,
+    activeMaxBudget,
     divisionFilter,
     difficultyFilter,
     onlyAvailableSeats,
@@ -321,8 +341,7 @@ export function TourCatalogSection({
     return filteredTours.slice(start, start + perPage);
   }, [enablePagination, filteredTours, safePage, perPage]);
 
-  const startItemNum =
-    totalFiltered === 0 ? 0 : (safePage - 1) * perPage + 1;
+  const startItemNum = totalFiltered === 0 ? 0 : (safePage - 1) * perPage + 1;
   const endItemNum = enablePagination
     ? Math.min(safePage * perPage, totalFiltered)
     : totalFiltered;
@@ -330,7 +349,8 @@ export function TourCatalogSection({
   const hasActiveFilters =
     activeCategory !== "all" ||
     searchQuery.trim().length > 0 ||
-    budgetFilter !== "all" ||
+    activeMinBudget > budgetBounds.min ||
+    activeMaxBudget < budgetBounds.max ||
     divisionFilter !== "all" ||
     difficultyFilter !== "all" ||
     onlyAvailableSeats;
@@ -338,7 +358,8 @@ export function TourCatalogSection({
   function resetAllFilters() {
     onCategoryChange("all");
     onSearchChange("");
-    setBudgetFilter("all");
+    setMinBudgetInput(null);
+    setMaxBudgetInput(null);
     setDivisionFilter("all");
     setDifficultyFilter("all");
     setOnlyAvailableSeats(false);
@@ -484,38 +505,82 @@ export function TourCatalogSection({
 
         {/* Advanced Multi-Filter Row (enabled on /packages) */}
         {enableAdvancedFilters && (
-          <div className="mt-3.5 grid gap-3 border-t border-gray-100 pt-3.5 sm:grid-cols-2 lg:grid-cols-5">
-            {/* Budget Filter */}
-            <div>
-              <label
-                htmlFor="filter-budget"
-                className="mb-1 flex items-center gap-1 text-[11px] font-bold text-slate-500"
-              >
-                <Wallet className="h-3 w-3 text-[#115E3B]" />
-                {isBn ? "বাজেট রেঞ্জ" : "Budget Range"}
-              </label>
-              <select
-                id="filter-budget"
-                value={budgetFilter}
-                onChange={(e) => {
-                  setBudgetFilter(e.target.value as BudgetFilter);
-                  setCurrentPage(1);
-                }}
-                className="w-full rounded-xl border border-gray-200 bg-[#FAF9F6] px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[#115E3B] focus:bg-white focus:outline-none"
-              >
-                <option value="all">
-                  {isBn ? "সব বাজেট" : "All Budgets"}
-                </option>
-                <option value="under-1500">
-                  {isBn ? "৳১,৫০০ পর্যন্ত (৯৯৯ প্যাক)" : "Up to ৳1,500 (৳999 Pack)"}
-                </option>
-                <option value="1500-3000">
-                  {isBn ? "৳১,৫০১ – ৳৩,০০০ (রিলাক্স)" : "৳1,501 – ৳3,000 (Relax)"}
-                </option>
-                <option value="above-3000">
-                  {isBn ? "৳৩,০০০+ (অ্যাডভেঞ্চার)" : "Above ৳3,000 (Adventure)"}
-                </option>
-              </select>
+          <div className="mt-3.5 grid gap-3 border-t border-gray-100 pt-3.5 sm:grid-cols-2 lg:grid-cols-6">
+            {/* Interactive Budget Range Slider Filter */}
+            <div
+              id="filter-budget-range"
+              role="group"
+              aria-label={isBn ? "বাজেট রেঞ্জ ফিল্টার" : "Budget Range Filter"}
+              className="rounded-xl border border-gray-200 bg-[#FAF9F6] px-3.5 py-2 sm:col-span-2 lg:col-span-2"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span className="flex items-center gap-1 text-slate-600">
+                  <Wallet className="h-3 w-3 text-[#115E3B]" />
+                  {isBn ? "বাজেট রেঞ্জ" : "Budget Range"}
+                </span>
+                <span className="rounded-full bg-[#EAF3EE] px-2.5 py-0.5 font-[family-name:var(--font-mono)] text-[11px] font-extrabold text-[#115E3B]">
+                  {formatBdt(activeMinBudget, language)} –{" "}
+                  {formatBdt(activeMaxBudget, language)}
+                </span>
+              </div>
+
+              {/* Dual-Thumb Tactile Slider Track */}
+              <div className="relative mt-2.5 flex h-5 items-center">
+                <div className="h-1.5 w-full rounded-full bg-gray-200" />
+                <div
+                  style={{
+                    left: `${minPercent}%`,
+                    width: `${Math.max(2, maxPercent - minPercent)}%`,
+                  }}
+                  className="pointer-events-none absolute h-1.5 rounded-full bg-gradient-to-r from-[#115E3B] to-[#E04F26]"
+                />
+                <input
+                  id="filter-budget-min"
+                  type="range"
+                  min={budgetBounds.min}
+                  max={budgetBounds.max}
+                  step={100}
+                  value={activeMinBudget}
+                  aria-label={isBn ? "সর্বনিম্ন বাজেট" : "Minimum budget"}
+                  onChange={(e) => {
+                    const next = Math.min(
+                      Number(e.target.value),
+                      activeMaxBudget - 500,
+                    );
+                    setMinBudgetInput(next);
+                    setCurrentPage(1);
+                  }}
+                  className="pointer-events-none absolute inset-x-0 z-10 h-5 w-full appearance-none bg-transparent [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:cursor-grab [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-[#115E3B] [&::-moz-range-thumb]:shadow-md [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-[#115E3B] [&::-webkit-slider-thumb]:shadow-md"
+                />
+                <input
+                  id="filter-budget-max"
+                  type="range"
+                  min={budgetBounds.min}
+                  max={budgetBounds.max}
+                  step={100}
+                  value={activeMaxBudget}
+                  aria-label={isBn ? "সর্বোচ্চ বাজেট" : "Maximum budget"}
+                  onChange={(e) => {
+                    const next = Math.max(
+                      Number(e.target.value),
+                      activeMinBudget + 500,
+                    );
+                    setMaxBudgetInput(next);
+                    setCurrentPage(1);
+                  }}
+                  className="pointer-events-none absolute inset-x-0 z-20 h-5 w-full appearance-none bg-transparent [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:cursor-grab [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-[#E04F26] [&::-moz-range-thumb]:shadow-md [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-[#E04F26] [&::-webkit-slider-thumb]:shadow-md"
+                />
+              </div>
+
+              <div className="mt-1 flex items-center justify-between text-[10px] font-semibold text-slate-400">
+                <span>{formatBdt(budgetBounds.min, language)}</span>
+                <span>
+                  {isBn
+                    ? "স্লাইডার টেনে বাজেট ঠিক করুন"
+                    : "Slide to adjust range"}
+                </span>
+                <span>{formatBdt(budgetBounds.max, language)}</span>
+              </div>
             </div>
 
             {/* Division Filter */}
@@ -590,9 +655,7 @@ export function TourCatalogSection({
                 <option value="Super Easy">
                   {isBn ? "খুবই সহজ (রিলাক্স)" : "Super Easy"}
                 </option>
-                <option value="Easy">
-                  {isBn ? "সহজ (ডে ও হিল)" : "Easy"}
-                </option>
+                <option value="Easy">{isBn ? "সহজ (ডে ও হিল)" : "Easy"}</option>
                 <option value="Moderate">
                   {isBn ? "ফুল অ্যাডভেঞ্চার / ট্রেক" : "Moderate / Adventure"}
                 </option>
@@ -733,7 +796,7 @@ export function TourCatalogSection({
                     {formatDigits(pageNum, language)}
                   </button>
                 );
-              }
+              },
             )}
 
             <button
