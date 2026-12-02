@@ -1,0 +1,43 @@
+import { Suspense } from "react";
+import { DashboardClient } from "@/components/DashboardClient";
+import { Footer } from "@/components/Footer";
+import { Navbar } from "@/components/Navbar";
+import { getAuthenticatedUserFromCookies } from "@/lib/server/auth";
+import { getServerAdminData } from "@/lib/server/data";
+
+async function DashboardContent() {
+  const [user, { bookings, teamMembers, tours, reviews }] = await Promise.all([
+    getAuthenticatedUserFromCookies(),
+    getServerAdminData(),
+  ]);
+
+  return (
+    <DashboardClient
+      initialUser={user}
+      initialBookings={bookings}
+      initialTeam={teamMembers}
+      initialTours={tours}
+      reviewsCount={reviews.length}
+    />
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <div className="flex min-h-screen flex-col bg-[#FAF9F6]">
+      <Navbar activePath="/admin" />
+      <main className="flex-1">
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-7xl px-6 py-16 text-sm text-slate-600">
+              ড্যাশবোর্ড লোড হচ্ছে...
+            </div>
+          }
+        >
+          <DashboardContent />
+        </Suspense>
+      </main>
+      <Footer />
+    </div>
+  );
+}
